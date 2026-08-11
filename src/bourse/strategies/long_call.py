@@ -1,28 +1,27 @@
-"""Stratégie exemple : achat de calls sur signal de momentum.
+"""Achat de calls nus sur signal de momentum.
 
-Logique volontairement simple et lisible (c'est un point de départ, pas un
-graal) :
-  - À l'achat : si le rendement du sous-jacent sur `momentum_lookback` jours
-    dépasse `momentum_threshold` et qu'aucune position n'est ouverte, on achète
-    `contracts` call(s) d'échéance ~`dte` jours, strike = `moneyness` * spot.
-  - À la sortie : take-profit à `take_profit` (+100% par défaut sur la prime),
-    ou sortie forcée à `exit_dte` jours de l'échéance (on évite le theta final).
+Combat trois vents contraires (theta + prime de risque de variance + besoin
+d'avoir raison sur direction ET timing). Sert de cas témoin dans le comparatif :
+on s'attend à ce qu'il sous-performe le buy-and-hold.
 """
 
 from __future__ import annotations
 
-import pandas as pd
-
-from ..backtest.portfolio import OptionPosition, Portfolio
-from .base import OpenSignal, Strategy
+from ..backtest.portfolio import Trade
+from ..data.contracts import nearest_listed_expiry, snap_strike
+from .base import OptionLegSpec, Portfolio, Strategy, TradeSignal, unrealized_pnl
 
 
 class LongCallStrategy(Strategy):
+    name = "long_call"
+
     def __init__(
         self,
         *,
         dte: int = 30,
         moneyness: float = 1.0,
+        strike_increment: float = 1.0,
+        expiry_cadence: str = "monthly",
         momentum_lookback: int = 20,
         momentum_threshold: float = 0.0,
         take_profit: float = 1.0,
@@ -31,52 +30,38 @@ class LongCallStrategy(Strategy):
     ):
         self.dte = dte
         self.moneyness = moneyness
+        self.strike_increment = strike_increment
+        self.expiry_cadence = expiry_cadence
         self.momentum_lookback = momentum_lookback
         self.momentum_threshold = momentum_threshold
         self.take_profit = take_profit
         self.exit_dte = exit_dte
         self.contracts = contracts
 
-    def on_bar(
-        self,
-        *,
-        date: pd.Timestamp,
-        spot: float,
-        history: pd.DataFrame,
-        portfolio: Portfolio,
-    ) -> list[OpenSignal]:
-        # Une seule position ouverte à la fois (simplicité).
-        if portfolio.positions:
+    def on_bar(self, *, date, spot, history, portfolio: Portfolio) -> list[TradeSignal]:
+        if self._has_own_trade(portfolio) or len(history) <= self.momentum_lookback:
             return []
-        if len(history) <= self.momentum_lookback:
+        past = history["close"].iloc[-self.momentum_lookback - 1]
+        if spot / past - 1.0 <= self.momentum_threshold:
             return []
 
-        past_close = history["close"].iloc[-self.momentum_lookback - 1]
-        momentum = spot / past_close - 1.0
-        if momentum <= self.momentum_threshold:
-            return []
-
-        strike = round(self.moneyness * spot, 0)  # strike arrondi (grille réelle)
-        expiry = date + pd.Timedelta(days=self.dte)
+        strike = snap_strike(self.moneyness * spot, self.strike_increment)
+        expiry = nearest_listed_expiry(date, self.dte, self.expiry_cadence)
         return [
-            OpenSignal(strike=strike, expiry=expiry, is_call=True, contracts=self.contracts)
+            TradeSignal(
+                option_legs=(
+                    OptionLegSpec(
+                        is_call=True, strike=strike, expiry=expiry, contracts=self.contracts
+                    ),
+                )
+            )
         ]
 
-    def should_close(
-        self,
-        *,
-        date: pd.Timestamp,
-        spot: float,
-        position: OptionPosition,
-    ) -> tuple[bool, str]:
-        days_left = (position.expiry - date).days
-        if days_left <= self.exit_dte:
+    def should_close(self, *, date, spot, trade: Trade) -> tuple[bool, str]:
+        exp = trade.primary_expiry()
+        if exp is not None and (exp - date).days <= self.exit_dte:
             return True, "exit_dte"
-
-        # Take-profit sur la prime (mark vs prime d'entrée mid).
-        if position.entry_price > 0:
-            gain = position.mark_price / position.entry_price - 1.0
-            if gain >= self.take_profit:
-                return True, "take_profit"
-
+        basis = trade.option_legs[0].entry_fill * trade.option_legs[0].contracts * 100
+        if basis > 0 and unrealized_pnl(trade) >= self.take_profit * basis:
+            return True, "take_profit"
         return False, ""

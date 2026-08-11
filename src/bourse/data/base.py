@@ -66,6 +66,7 @@ class OptionPricer(ABC):
         iv: float,
         rate: float,
         is_call: bool = True,
+        q: float = 0.0,
     ) -> OptionQuote:
         """Prix d'une option.
 
@@ -76,5 +77,6 @@ class OptionPricer(ABC):
             iv: volatilité annualisée (implicite ou estimée).
             rate: taux sans risque annualisé.
             is_call: True pour un call, False pour un put.
+            q: rendement de dividende continu annualisé du sous-jacent.
         """
         raise NotImplementedError

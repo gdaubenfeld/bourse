@@ -17,6 +17,23 @@ def test_put_call_parity():
     assert abs((call - put) - expected) < 1e-6
 
 
+def test_put_call_parity_with_dividend():
+    # Avec dividende q : C - P = S*exp(-qT) - K*exp(-rT)
+    spot, strike, dte, iv, rate, q = 100.0, 100.0, 45, 0.22, 0.04, 0.013
+    call = PRICER.price(spot, strike, dte, iv, rate, is_call=True, q=q).price
+    put = PRICER.price(spot, strike, dte, iv, rate, is_call=False, q=q).price
+    t = dte / 365.0
+    expected = spot * math.exp(-q * t) - strike * math.exp(-rate * t)
+    assert abs((call - put) - expected) < 1e-6
+
+
+def test_dividend_lowers_call():
+    # Un dividende plus élevé réduit la valeur d'un call.
+    base = PRICER.price(100.0, 100.0, 60, 0.20, 0.04, is_call=True, q=0.0).price
+    with_div = PRICER.price(100.0, 100.0, 60, 0.20, 0.04, is_call=True, q=0.03).price
+    assert with_div < base
+
+
 def test_call_bounds():
     # 0 <= call <= spot
     spot, strike, dte, iv, rate = 100.0, 110.0, 60, 0.25, 0.04

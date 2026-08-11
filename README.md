@@ -32,15 +32,41 @@ pip install -e '.[dev]'          # backtest + tests (sans IBKR)
 pip install -e '.[dev,ibkr]'     # + connexion IBKR (ib_async)
 ```
 
-## Lancer un backtest
+## Lancer un backtest / une comparaison
 
 ```bash
 cp config/config.example.yaml config/config.yaml   # personnaliser si besoin
+
+# Une seule stratégie :
 python -m bourse.cli backtest --config config/config.example.yaml
+
+# Comparer plusieurs stratégies + benchmark buy-and-hold :
+python -m bourse.cli compare --config config/config.example.yaml
 ```
 
-Sortie : métriques (rendement, CAGR, Sharpe, max drawdown, win rate) dans le
-terminal + `output/equity_curve.csv`, `output/trades.csv`, `output/equity_curve.png`.
+Sortie `backtest` : métriques dans le terminal + `output/equity_curve.csv`,
+`output/trades.csv`. Sortie `compare` : tableau comparatif + `output/summary.csv`
++ `output/comparison.png` (courbes d'equity superposées).
+
+Option `--split YYYY-MM-DD` : sépare in-sample / out-of-sample (garde-fou
+anti-surapprentissage).
+
+### Ce que montre le comparatif (données synthétiques, illustratif)
+
+```
+                     Rdt   CAGR Sharpe   MaxDD  vs B&H
+cash_secured_put   +4.7%  +0.9%   0.16  -10.4%  +15.9%
+covered_call       +1.2%  +0.2%   0.09  -25.3%  +12.3%
+buy_and_hold      -11.1%  -2.3%  -0.02  -34.3%   +0.0%
+bull_call_spread  -28.0%  -6.1%  -1.11  -30.6%  -16.8%
+long_call         -35.5%  -8.1%  -0.79  -39.1%  -24.3%
+```
+
+Ordre conforme à la théorie : **l'achat de calls nus saigne** (theta + prime de
+risque de variance), le spread limite la casse, et **la vente de prime**
+(cash-secured put, covered call) **encaisse la VRP et bat le buy-and-hold**.
+Chiffres synthétiques, pour la démonstration relative — à rejouer sur données
+réelles chez toi.
 
 Sources de données (`data_source` dans la config) :
 
@@ -61,24 +87,41 @@ Sources de données (`data_source` dans la config) :
 src/bourse/
 ├── data/          # sources de données + pricing d'options (interfaces dans base.py)
 │   ├── base.py            UnderlyingDataProvider, OptionPricer (ABC)
-│   ├── bs_pricer.py       pricing synthétique Black-Scholes + greeks
+│   ├── bs_pricer.py       Black-Scholes-Merton (dividende) + greeks
+│   ├── vol_model.py       IV = vol réalisée + prime de risque de variance + skew
+│   ├── contracts.py       grille réaliste (strikes discrets, échéances cotées)
+│   ├── synthetic_data.py  générateur GBM (offline, reproductible)
 │   ├── yfinance_data.py   historique sous-jacent gratuit
 │   └── ibkr_data.py       historique sous-jacent via ib_async
 ├── backtest/      # moteur offline sur historique
 │   ├── engine.py          boucle événementielle (pas de look-ahead)
-│   ├── portfolio.py       positions, cash, mark-to-market
-│   └── costs.py           commissions + slippage
+│   ├── portfolio.py       trades multi-jambes (options + actions), mark-to-market
+│   ├── costs.py           commissions + slippage dépendant de la liquidité
+│   └── comparison.py      harnais multi-stratégies + benchmark
 ├── strategies/    # logique de trading (interface dans base.py)
-│   └── long_call.py       exemple : achat de call sur momentum
-├── metrics/       # Sharpe, drawdown, win rate...
+│   ├── long_call.py         achat de call sur momentum
+│   ├── bull_call_spread.py  spread haussier à débit
+│   ├── cash_secured_put.py  vente de put (encaisse la VRP)
+│   ├── covered_call.py      actions + vente de call
+│   ├── buy_and_hold.py      benchmark
+│   └── registry.py          nom -> classe
+├── metrics/       # Sharpe, Sortino, Calmar, drawdown, profit factor...
 ├── execution/     # forward paper trading IBKR (SÉPARÉ du backtest)
-└── cli.py         # point d'entrée
+└── cli.py         # point d'entrée (backtest | compare)
 ```
+
+### Le pricing est-il honnête ?
+
+Le pricer valorise à la **volatilité implicite**, pas réalisée : `vol_model.py`
+ajoute la **prime de risque de variance** (VRP, `iv > réalisée`) et le **skew**.
+C'est essentiel — sans ça, l'achat de calls apparaît trompeusement bon marché.
+Les dividendes entrent dans Black-Scholes-Merton (`bs_pricer.py`).
 
 ### Ajouter une stratégie
 
-Hériter de `strategies.base.Strategy`, implémenter `on_bar` (signaux d'ouverture)
-et `should_close` (sorties), puis l'enregistrer dans `cli._STRATEGIES`.
+Hériter de `strategies.base.Strategy`, implémenter `on_bar` (émet des
+`TradeSignal` = jambes options/actions) et `should_close` (sorties au niveau du
+trade), puis l'enregistrer dans `strategies/registry.py`.
 
 ### Brancher un vrai fournisseur de données d'options
 
