@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+
+# Virtualenv
+.venv/
+venv/
+env/
+
+# Secrets & config locale
+.env
+config/config.yaml
+
+# Données & sorties de backtest (répertoires racine uniquement, pas le package src/bourse/data)
+/data/
+/output/
+*.csv
+*.png
+!tests/**/*.csv
+
+# OS / éditeur
+.DS_Store
+.idea/
+.vscode/

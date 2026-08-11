@@ -1,0 +1,41 @@
+# Configuration d'un run de backtest.
+# Copier en `config/config.yaml` pour personnaliser (ignoré par git).
+
+# Source des données du sous-jacent : "yfinance" (gratuit, sans Gateway) ou "ibkr".
+data_source: yfinance
+
+# Univers et période.
+symbol: SPY
+start: "2020-01-01"
+end: "2024-12-31"
+
+# Capital initial (USD).
+initial_capital: 10000
+
+# Taux sans risque annualisé (pour Black-Scholes).
+risk_free_rate: 0.04
+
+# Modèle de volatilité pour le pricing synthétique des options :
+#   - "realized" : vol réalisée glissante du sous-jacent (fenêtre ci-dessous)
+#   - "constant" : valeur fixe `iv_constant`
+vol_model: realized
+vol_window: 20        # jours (si vol_model = realized)
+iv_constant: 0.20     # utilisé si vol_model = constant
+
+# Coûts de transaction.
+costs:
+  commission_per_contract: 0.65   # USD/contrat (modèle IBKR)
+  slippage_spread_fraction: 0.5   # fraction du demi-spread payée à l'entrée/sortie
+  spread_pct_of_price: 0.05       # spread bid-ask estimé = 5% du prix de l'option
+
+# Paramètres de la stratégie `long_call`.
+strategy:
+  name: long_call
+  params:
+    dte: 30                 # échéance cible à l'achat (jours)
+    moneyness: 1.0          # strike = moneyness * spot (1.0 = ATM)
+    momentum_lookback: 20   # signal : achat si rendement sur N jours > seuil
+    momentum_threshold: 0.0
+    take_profit: 1.0        # revente si +100% sur la prime
+    exit_dte: 5             # revente forcée à 5 jours de l'échéance
+    contracts: 1            # nombre de contrats par position (1 = 100 titres)
